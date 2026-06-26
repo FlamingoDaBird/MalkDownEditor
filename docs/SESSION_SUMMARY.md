@@ -17,6 +17,13 @@ Open Mermaid follow-up items to revisit on resume:
 - Mermaid preview controls should use icons instead of text labels.
 - Mermaid preview controls should only be visible on hover.
 
+Open dependency/security follow-up items to revisit on resume:
+
+- Audit and remediate runtime `dompurify` exposure pulled in through `@milkdown/crepe` and `mermaid`.
+- Check whether newer `@milkdown/crepe` and `mermaid` versions lift `dompurify` to a non-vulnerable release without breaking the editor/webview.
+- Recheck the `@vscode/test-cli` toolchain vulnerability chain (`mocha`, `serialize-javascript`, `diff`) and decide whether to upgrade, isolate, or accept it as test-only risk.
+- Re-run `npm run audit` and `npm run test:integration` after any dependency upgrades.
+
 **Latest Verification**:
 
 - `npm run verify`

@@ -13,6 +13,8 @@ This file tracks known bugs and issues for the MalkDown Editor VS Code extension
   - Move Mermaid preview controls to the top-right corner.
   - Replace text labels with icons.
   - Show Mermaid preview controls only on hover.
+  - Follow up on dependency hygiene for Mermaid/runtime rendering paths: upgrade `dompurify` via `@milkdown/crepe` and `mermaid` when a safe path is available.
+  - Recheck the integration-test toolchain vulnerability chain from `@vscode/test-cli` (`mocha`, `serialize-javascript`, `diff`) and record whether it is upgraded or explicitly accepted as test-only risk.
 
 Resolved bugs are kept below for recent context. We can move older resolved entries to an archive file later if this tracker becomes hard to scan.
 

@@ -27,6 +27,8 @@ Before committing or pushing to GitHub:
 Open items to track:
 
 - Medium: Mermaid preview executes a third-party client-side renderer inside the webview. Keep Mermaid upgraded, keep `securityLevel: "strict"`, and add CSP hardening before public release.
+- Medium: `npm audit` currently flags runtime `dompurify` findings through both `@milkdown/crepe` and `mermaid` (`dompurify@3.4.3`). Follow up by checking for safe upstream upgrades and re-running audit/integration verification after any dependency changes.
+- Low/Moderate/High (test-only): `@vscode/test-cli` currently pulls `mocha`, `serialize-javascript`, and `diff` with advisories. This does not ship in the extension runtime, but we should still track whether a newer test-cli lane removes those findings or whether they are accepted as toolchain-only risk.
 - High: The webview enables scripts but does not yet use a Content Security Policy. Add a strict CSP with nonces and move inline boot scripts out of `src/webview/index.html`.
 - Medium: Host and webview message handling relies on TypeScript casts. Add runtime validation for message `type`, request IDs, string fields, base64 payload size, and attachment inputs.
 - Medium: Attachment upload accepts webview-provided base64/name/MIME values. Restrict uploads to supported image MIME/extensions and add a maximum file size.
