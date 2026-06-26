@@ -6,6 +6,7 @@
     "Tables",
     "Code Blocks",
     "Date & Time",
+    "Developer",
     "Editor Behavior",
     "Advanced"
   ],
@@ -433,6 +434,22 @@
       ],
       "testCoverage": "settings-combinations.test.mjs validates date/time setting combinations.",
       "compatibilityNotes": "Shortcuts are ignored inside URLs, paths, and words."
+    },
+    "mdEditor.developer.mermaidDebug": {
+      "category": "Developer",
+      "subgroup": "Mermaid Diagnostics",
+      "order": 10,
+      "label": "Show Mermaid Debug",
+      "shortDescription": "Shows inline Mermaid renderer diagnostics in Mermaid previews.",
+      "helpText": "Enable this only when debugging Mermaid rendering, scheduling, or layout issues.",
+      "default": false,
+      "scope": "resource",
+      "relatedUiLabels": [
+        "Mermaid debug",
+        "Docs"
+      ],
+      "testCoverage": "webview-regression.test.mjs and settings-combinations.test.mjs cover the toggle plumbing and defaults.",
+      "compatibilityNotes": "Does not change Markdown output or Mermaid rendering rules; it only reveals diagnostics."
     }
   },
   "futureCategories": {

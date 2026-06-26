@@ -50,6 +50,7 @@ The same settings are grouped in VS Code Settings under:
 - `MalkDown Editor: Tables`
 - `MalkDown Editor: Code Blocks`
 - `MalkDown Editor: Date & Time`
+- `MalkDown Editor: Developer`
 
 ## Attachments
 
@@ -78,7 +79,7 @@ MalkDown Editor keeps table output close to GitHub Flavored Markdown tables. Tab
 
 ## Code Blocks
 
-Code blocks support language labels and a Copy button. The related settings can keep both controls visible without requiring hover.
+Code blocks support language labels and a Copy button. The related settings can keep both controls visible without requiring hover. Mermaid previews also include an optional developer-only debug panel when `mdEditor.developer.mermaidDebug` is enabled.
 
 ## Date & Time Tools
 

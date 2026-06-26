@@ -8,7 +8,11 @@ This folder contains automated checks for MalkDown Editor.
 npm test
 npm run test:unit
 npm run test:security
+npm run test:integration:doctor
+npm run test:integration
 npm run test:watch
+npm run audit
+npm run audit:full
 npm run verify
 npm run test:ci
 ```
@@ -16,13 +20,20 @@ npm run test:ci
 - `npm test` runs the fast unit/regression suite and the security/privacy sweep.
 - `npm run test:unit` runs the same suite directly with Node's built-in test runner.
 - `npm run test:security` runs repository guardrails for obvious secrets, tracked environment files, private-key blocks, and non-allowlisted email addresses.
+- `npm run test:integration:doctor` checks whether the current machine can launch the VS Code executable needed for integration diagnostics.
+- `npm run test:integration` runs the `.vscode-test.mjs` integration configuration through `@vscode/test-cli`.
 - `npm run test:watch` reruns unit tests while files change.
+- `npm run audit` runs the default repo audit gate.
+- `npm run audit:full` runs the default audit gate, then the integration doctor, and then the live integration smoke suite.
 - `npm run verify` runs TypeScript validation, production build, the unit suite, and the security/privacy sweep.
 - `npm run test:ci` is an alias for `npm run verify`.
 
 The test runner uses the `spec` reporter so each checked behavior is printed in the terminal.
 
 ## Current Coverage
+
+- `tests/integration/suite/smoke.test.cjs` runs under `@vscode/test-cli`, opens `tests/fixtures/test.md`, switches to MalkDown Editor, verifies the custom editor tab becomes active, and smoke-tests read-only toggle flow.
+- `tests/integration/support/setup.cjs` preloads integration diagnostics and writes a host log under `tests/.tmp/integration-cli/`.
 
 - `tests/unit/markdown-parser.test.mjs` verifies lightweight Markdown structure parsing.
 - `tests/unit/showcase-fixture.test.mjs` verifies the smoke Markdown fixture and local image references.
@@ -41,7 +52,9 @@ The test runner uses the `spec` reporter so each checked behavior is printed in 
 
 - Run `npm test` after focused test, fixture, helper, manifest, and regression-guard changes.
 - Run `npm run test:security` before committing or pushing to GitHub, and after changes to webview HTML/CSP, message protocol, attachment handling, packaging, docs, fixtures, or repository metadata.
-- Run `npm run verify` before handing off any source, protocol, package, attachment, or webview behavior change.
+- Run `npm run audit` before handing off any source, protocol, package, attachment, or webview behavior change.
+- Run `npm run test:integration:doctor` before debugging integration failures on a new or restricted machine.
+- Run `npm run test:integration` after changing extension activation, custom editor open or close behavior, read-only state flow, or other VS Code host interactions.
 - Run `npm run verify` before packaging or sharing a build.
 
 ## When To Add Or Update Tests
@@ -63,13 +76,13 @@ The test runner uses the `spec` reporter so each checked behavior is printed in 
 - Security/privacy tests protect repository hygiene and release guardrails.
 - Settings taxonomy tests protect Settings UI categories, ordering, help text, and terminology consistency.
 - CommonMark policy tests protect the current Markdown compatibility rules and parser assumptions.
-- Future VS Code integration tests should live in a separate folder, for example `tests/integration/`, because they launch an Extension Development Host.
+- VS Code integration tests live in `tests/integration/` and run through `.vscode-test.mjs` with `@vscode/test-cli`. Keep this layer focused on a few high-value smoke paths.
 
 ## Coverage Gaps
 
 These are important behaviors that are not fully covered by the current fast unit suite:
 
-- Extension Development Host lifecycle: opening a Markdown file, switching to MalkDown Editor, restoring a custom editor tab, and verifying `editorMounted` from the real VS Code webview.
+- Extension Development Host lifecycle beyond the current smoke path: tab restore, reload behavior, and richer runtime assertions from the real custom editor webview.
 - Native VS Code fallback prompts: attachment cleanup fallback behavior when the webview is unavailable, dismiss/cancel behavior, and file deletion timing.
 - Webview modal runtime behavior: actual focus order, collapsed `More details`, Escape handling, and button styling inside a real VS Code webview.
 - Full Extension Development Host filesystem workflows through `vscode.workspace.fs`: paste/upload, undo upload, and end-to-end custom editor interaction.
@@ -87,4 +100,4 @@ Manual checks live in `tests/manual/README.md`. Use them when a behavior depends
 
 ## Next Layer
 
-Full VS Code custom-editor tests are possible with `@vscode/test-electron`. That layer can launch an Extension Development Host, open `tests/fixtures/test.md`, switch to MalkDown Editor, and verify webview logs such as `editorMounted`, `dom-snapshot-raf`, and attachment resolution. It is heavier than the current tests, so it should live separately from the fast unit suite.
+The first `@vscode/test-cli` smoke path now exists. Expand it carefully with a few high-value runtime checks instead of trying to mirror the whole fast suite inside VS Code. Prioritize webview-ready signals, Mermaid rendering, attachment hover controls, and read-only interaction lockout.

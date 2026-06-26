@@ -22,6 +22,7 @@ const binaryExtensions = new Set([
 const allowedEmailAddresses = new Set([
   "git@github.com",
   "FlamingoDaBird@users.noreply.github.com",
+  "i@izs.me",
 ]);
 
 async function trackedFiles() {

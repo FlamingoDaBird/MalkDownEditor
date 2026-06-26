@@ -47,6 +47,7 @@ Then press `F5` in VS Code to launch the Extension Development Host. Open a `.md
 - [Settings Standards](docs/SETTINGS_STANDARDS.md): how future settings should be named, documented, categorized, and tested.
 - [CommonMark Compatibility](docs/COMMONMARK.md): Markdown compatibility policy and test expectations.
 - [Security And Privacy](docs/SECURITY.md): pre-commit sweep, automated guardrails, and active risk tracker.
+- [Quality Audit](docs/QUALITY_AUDIT.md): audit criteria, coverage reality, and verification workflow.
 - [Showcase Document](docs/SHOWCASE.md): source-of-truth smoke document mirrored into `tests/fixtures/test.md`.
 - [Feature Roadmap](docs/FEATURES.md): current feature checklist and future work.
 - [Bug Tracker](docs/BUGS.md): active and resolved bugs.
@@ -59,13 +60,19 @@ npm run watch
 npm run typecheck
 npm test
 npm run test:security
+npm run test:integration:doctor
+npm run test:integration
+npm run audit
+npm run audit:full
 npm run verify
 npm run package:vsix
 ```
 
-- `npm test` runs the fast unit/regression suite and security/privacy sweep.
-- `npm run test:security` runs repository guardrails for obvious secrets and private information.
-- `npm run verify` runs typecheck, production build, unit tests, and security/privacy checks.
+- `npm run test:integration:doctor` checks whether the current machine can launch a VS Code executable for integration diagnostics.
+- `npm run test:integration` runs the `.vscode-test.mjs` integration configuration through `@vscode/test-cli`.
+- `npm run audit` runs the default automated audit gate for this repo.
+- `npm run audit:full` runs the automated audit gate, checks launch diagnostics, and then runs the live integration smoke suite.
+- `npm run verify` runs typecheck, production build, unit tests, and security or privacy checks.
 - `npm run package:vsix` writes a packaged extension into `artifacts/`.
 
 ## Packaging And Releases
@@ -97,11 +104,12 @@ AI tools, including OpenAI Codex, have been used as development assistants in th
 ```text
 VS-CODE-Plugin-MD-Editor/
 ├── src/                 # Extension host, attachment logic, webview, shared protocol
-├── docs/                # User docs, roadmap, bugs, showcase, session notes
-├── tests/               # Unit tests, fixtures, and manual verification
+├── docs/                # User docs, roadmap, bugs, showcase, audit, session notes
+├── tests/               # Unit tests, fixtures, integration, and manual verification
 ├── media/               # Logo, icon, and marketplace assets
 ├── dist/                # Generated build output, ignored by git
 ├── artifacts/           # Generated VSIX packages, ignored by git
+├── .vscode-test.mjs     # VS Code integration test CLI configuration
 ├── package.json         # VS Code extension manifest
 ├── esbuild.mjs          # Extension and webview build script
 └── AGENTS.md            # Agent/project working instructions

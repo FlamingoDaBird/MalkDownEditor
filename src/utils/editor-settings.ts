@@ -1,6 +1,7 @@
 import type {
   CodeBlockSettings,
   DateTimeSettings,
+  DeveloperSettings,
   TableSettings,
 } from "../shared/protocol";
 
@@ -34,6 +35,10 @@ export const DEFAULT_TABLE_SETTINGS: TableSettings = {
 export const DEFAULT_CODE_BLOCK_SETTINGS: CodeBlockSettings = {
   alwaysShowLanguage: false,
   alwaysShowCopyButton: false,
+};
+
+export const DEFAULT_DEVELOPER_SETTINGS: DeveloperSettings = {
+  mermaidDebug: false,
 };
 
 export function themeClassForSetting(theme: string | undefined): string {
@@ -93,6 +98,14 @@ export function normalizeCodeBlockSettings(
     alwaysShowCopyButton:
       settings.alwaysShowCopyButton ??
       DEFAULT_CODE_BLOCK_SETTINGS.alwaysShowCopyButton,
+  };
+}
+
+export function normalizeDeveloperSettings(
+  settings: Partial<DeveloperSettings>,
+): DeveloperSettings {
+  return {
+    mermaidDebug: settings.mermaidDebug ?? DEFAULT_DEVELOPER_SETTINGS.mermaidDebug,
   };
 }
 

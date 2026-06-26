@@ -34,3 +34,5 @@ esbuild.mjs
 *.vsix
 *.map
 **/*.map
+
+.vscode-test/

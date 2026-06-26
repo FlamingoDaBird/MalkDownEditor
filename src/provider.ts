@@ -4,10 +4,12 @@ import { AttachmentManager } from "./attachments";
 import {
   DEFAULT_CODE_BLOCK_SETTINGS,
   DEFAULT_DATE_TIME_SETTINGS,
+  DEFAULT_DEVELOPER_SETTINGS,
   DEFAULT_EDITOR_THEME,
   DEFAULT_TABLE_SETTINGS,
   normalizeCodeBlockSettings,
   normalizeDateTimeSettings,
+  normalizeDeveloperSettings,
   normalizeTableSettings,
   themeClassForSetting,
   type EditorThemeSetting,
@@ -18,8 +20,10 @@ import type {
   CopyAttachmentPathMessage,
   DateTimeAction,
   DateTimeSettings,
+  DeveloperSettings,
   EditorDialogResultMessage,
   HostToWebviewMessage,
+  MermaidTestStateMessage,
   ResolveAttachmentSrcMessage,
   ShowEditorDialogMessage,
   TableSettings,
@@ -43,6 +47,12 @@ interface PendingEditorDialog {
   resolve: (buttonId: string | undefined) => void;
 }
 
+interface PendingMermaidTestStateRequest {
+  bridge: WebviewBridge;
+  resolve: (state: MermaidTestStateMessage) => void;
+  reject: (error: Error) => void;
+}
+
 export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
   static viewType = VIEW_TYPE;
 
@@ -61,8 +71,12 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
   private _statusBar: vscode.StatusBarItem;
   private readonly _attachments: AttachmentManager;
   private readonly _bridges = new Map<string, WebviewBridge>();
+  private readonly _mountedEditors = new Set<string>();
   private readonly _pendingEditorDialogs = new Map<string, PendingEditorDialog>();
+  private readonly _pendingMermaidTestStateRequests = new Map<string, PendingMermaidTestStateRequest>();
+  private readonly _latestMermaidTestStates = new Map<string, MermaidTestStateMessage>();
   private _dialogRequestSeq = 0;
+  private _mermaidTestRequestSeq = 0;
   private readonly _readOnlyStates = new Map<string, boolean>();
   private readonly _output: vscode.OutputChannel;
 
@@ -134,6 +148,7 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
           dateTime: this._getDateTimeSettings(document.uri),
           tables: this._getTableSettings(document.uri),
           codeBlocks: this._getCodeBlockSettings(document.uri),
+          developer: this._getDeveloperSettings(document.uri),
         });
       } catch (error) {
         this._postFatalError(bridge, "MalkDown Editor failed to initialize", error);
@@ -166,6 +181,7 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
           );
           break;
         case "editorMounted":
+          this._mountedEditors.add(document.uri.toString());
           this._log(
             `Webview editor mounted; version=${message.version}; markdownLength=${message.markdownLength}; visible=${webviewPanel.visible}; active=${webviewPanel.active}; viewColumn=${webviewPanel.viewColumn ?? "unknown"}`,
           );
@@ -188,6 +204,10 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
           break;
         case "dialogResult":
           this._handleEditorDialogResult(message);
+          break;
+        case "mermaidTestState":
+          this._latestMermaidTestStates.set(document.uri.toString(), message);
+          this._handleMermaidTestState(message);
           break;
       }
     });
@@ -218,7 +238,8 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
       if (
         !e.affectsConfiguration("mdEditor.dateTime", document.uri) &&
         !e.affectsConfiguration("mdEditor.tables", document.uri) &&
-        !e.affectsConfiguration("mdEditor.codeBlocks", document.uri)
+        !e.affectsConfiguration("mdEditor.codeBlocks", document.uri) &&
+        !e.affectsConfiguration("mdEditor.developer", document.uri)
       ) {
         return;
       }
@@ -228,6 +249,7 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
         dateTime: this._getDateTimeSettings(document.uri),
         tables: this._getTableSettings(document.uri),
         codeBlocks: this._getCodeBlockSettings(document.uri),
+        developer: this._getDeveloperSettings(document.uri),
       });
     });
 
@@ -245,7 +267,13 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
       if (this._bridges.get(document.uri.toString()) === bridge) {
         this._bridges.delete(document.uri.toString());
       }
+      this._latestMermaidTestStates.delete(document.uri.toString());
+      this._mountedEditors.delete(document.uri.toString());
       this._resolvePendingEditorDialogsForBridge(bridge, "cancel");
+      this._rejectPendingMermaidTestStateRequestsForBridge(
+        bridge,
+        new Error("Webview disposed before Mermaid test state resolved."),
+      );
     });
 
     this._bridges.set(document.uri.toString(), bridge);
@@ -281,6 +309,42 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
 
   isReadOnly(documentUri: vscode.Uri): boolean {
     return this._isReadOnly(documentUri);
+  }
+
+
+  isEditorMounted(documentUri: vscode.Uri): boolean {
+    return this._mountedEditors.has(documentUri.toString());
+  }
+  getLatestMermaidTestState(documentUri: vscode.Uri): MermaidTestStateMessage | undefined {
+    return this._latestMermaidTestStates.get(documentUri.toString());
+  }
+
+  requestMermaidTestState(documentUri: vscode.Uri): Promise<MermaidTestStateMessage> | undefined {
+    const bridge = this._bridges.get(documentUri.toString());
+    if (!bridge) return undefined;
+
+    const requestId = `mermaid-test-${Date.now()}-${++this._mermaidTestRequestSeq}`;
+
+    return new Promise((resolve, reject) => {
+      this._pendingMermaidTestStateRequests.set(requestId, {
+        bridge,
+        resolve,
+        reject,
+      });
+
+      void bridge.postMessage({
+        type: "requestMermaidTestState",
+        requestId,
+      }).then((posted) => {
+        if (posted) return;
+
+        const pending = this._pendingMermaidTestStateRequests.get(requestId);
+        if (!pending) return;
+
+        this._pendingMermaidTestStateRequests.delete(requestId);
+        pending.reject(new Error("Failed to post Mermaid test state request to webview."));
+      });
+    });
   }
 
   private _isReadOnly(documentUri: vscode.Uri): boolean {
@@ -416,6 +480,17 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
     });
   }
 
+  private _getDeveloperSettings(resource: vscode.Uri): DeveloperSettings {
+    const config = vscode.workspace.getConfiguration("mdEditor", resource);
+
+    return normalizeDeveloperSettings({
+      mermaidDebug: config.get<boolean>(
+        "developer.mermaidDebug",
+        DEFAULT_DEVELOPER_SETTINGS.mermaidDebug,
+      ),
+    });
+  }
+
   private async _handleAttachmentUpload(
     document: vscode.TextDocument,
     message: UploadAttachmentMessage,
@@ -544,6 +619,14 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
     pending.resolve(message.buttonId);
   }
 
+  private _handleMermaidTestState(message: MermaidTestStateMessage): void {
+    const pending = this._pendingMermaidTestStateRequests.get(message.requestId);
+    if (!pending) return;
+
+    this._pendingMermaidTestStateRequests.delete(message.requestId);
+    pending.resolve(message);
+  }
+
   private _resolvePendingEditorDialogsForBridge(
     bridge: WebviewBridge,
     buttonId: string | undefined,
@@ -553,6 +636,18 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
 
       this._pendingEditorDialogs.delete(requestId);
       pending.resolve(buttonId);
+    }
+  }
+
+  private _rejectPendingMermaidTestStateRequestsForBridge(
+    bridge: WebviewBridge,
+    error: Error,
+  ): void {
+    for (const [requestId, pending] of [...this._pendingMermaidTestStateRequests]) {
+      if (pending.bridge !== bridge) continue;
+
+      this._pendingMermaidTestStateRequests.delete(requestId);
+      pending.reject(error);
     }
   }
 
@@ -600,3 +695,8 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
     return uri.with({ path: dirname === "." ? "/" : dirname });
   }
 }
+
+
+
+
+

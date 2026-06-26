@@ -32,6 +32,7 @@ const COVERED_SETTINGS = [
   "mdEditor.dateTime.historyEntryTemplate",
   "mdEditor.dateTime.customTemplate",
   "mdEditor.dateTime.inlineSlashShortcuts",
+  "mdEditor.developer.mermaidDebug",
 ];
 
 async function readManifest() {
@@ -167,16 +168,22 @@ test("finite setting combinations do not contradict attachment trash behavior", 
     );
   }
 
-  assert.equal(checked, 262144);
+  const expectedChecked = finiteKeys.reduce(
+    (total, key) => total * finiteValues[key].length,
+    1,
+  );
+  assert.equal(checked, expectedChecked);
 });
 
 test("editor setting normalizers handle boundary values and invalid combinations", async () => {
   const {
     DEFAULT_CODE_BLOCK_SETTINGS,
     DEFAULT_DATE_TIME_SETTINGS,
+    DEFAULT_DEVELOPER_SETTINGS,
     DEFAULT_TABLE_SETTINGS,
     normalizeCodeBlockSettings,
     normalizeDateTimeSettings,
+    normalizeDeveloperSettings,
     normalizeTableSettings,
     themeClassForSetting,
   } = await loadEditorSettingsHelpers();
@@ -197,6 +204,9 @@ test("editor setting normalizers handle boundary values and invalid combinations
     normalizeCodeBlockSettings({ alwaysShowCopyButton: false }).alwaysShowCopyButton,
     false,
   );
+
+  assert.deepEqual(normalizeDeveloperSettings({}), DEFAULT_DEVELOPER_SETTINGS);
+  assert.equal(normalizeDeveloperSettings({ mermaidDebug: true }).mermaidDebug, true);
 
   assert.deepEqual(normalizeTableSettings({}), DEFAULT_TABLE_SETTINGS);
   assert.equal(normalizeTableSettings({ defaultRows: -10 }).defaultRows, 1);

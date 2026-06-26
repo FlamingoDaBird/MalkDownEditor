@@ -40,6 +40,10 @@ export interface CodeBlockSettings {
   alwaysShowCopyButton: boolean;
 }
 
+export interface DeveloperSettings {
+  mermaidDebug: boolean;
+}
+
 export interface InitMessage extends MarkdownSnapshot {
   type: "init";
   editable: boolean;
@@ -50,6 +54,7 @@ export interface InitMessage extends MarkdownSnapshot {
   dateTime: DateTimeSettings;
   tables: TableSettings;
   codeBlocks: CodeBlockSettings;
+  developer: DeveloperSettings;
 }
 
 export interface ExternalUpdateMessage extends MarkdownSnapshot {
@@ -111,6 +116,7 @@ export interface SettingsUpdatedMessage {
   dateTime: DateTimeSettings;
   tables: TableSettings;
   codeBlocks: CodeBlockSettings;
+  developer: DeveloperSettings;
 }
 
 export interface SetReadOnlyMessage {
@@ -157,6 +163,11 @@ export interface FatalErrorMessage {
   stack?: string;
 }
 
+export interface RequestMermaidTestStateMessage {
+  type: "requestMermaidTestState";
+  requestId: string;
+}
+
 export interface WebviewBootLogMessage {
   type: "webviewBootLog";
   stage: string;
@@ -169,6 +180,21 @@ export interface EditorMountedMessage {
   type: "editorMounted";
   version: number;
   markdownLength: number;
+}
+
+export interface MermaidTestStateMessage {
+  type: "mermaidTestState";
+  requestId: string;
+  previewCount: number;
+  readyCount: number;
+  renderingCount: number;
+  scheduledCount: number;
+  errorCount: number;
+  states: string[];
+  hasSvg: boolean;
+  hasForeignObject: boolean;
+  statusText?: string;
+  debugText?: string;
 }
 
 export type EditMessage = MarkdownSnapshot & { type: "edit" };
@@ -186,7 +212,8 @@ export type HostToWebviewMessage =
   | SettingsUpdatedMessage
   | SetReadOnlyMessage
   | ShowEditorDialogMessage
-  | FatalErrorMessage;
+  | FatalErrorMessage
+  | RequestMermaidTestStateMessage;
 export type WebviewToHostMessage =
   | EditMessage
   | ReadyMessage
@@ -197,4 +224,5 @@ export type WebviewToHostMessage =
   | UploadAttachmentMessage
   | ResolveAttachmentSrcMessage
   | CopyAttachmentPathMessage
-  | EditorDialogResultMessage;
+  | EditorDialogResultMessage
+  | MermaidTestStateMessage;

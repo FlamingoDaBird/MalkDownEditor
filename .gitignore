@@ -19,3 +19,5 @@ tests/.tmp/
 .env
 .env.*
 .DS_Store
+
+.vscode-test/

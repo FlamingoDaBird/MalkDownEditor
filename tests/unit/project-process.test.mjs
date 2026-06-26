@@ -26,7 +26,10 @@ test("tests README documents when to run and expand tests", async () => {
   assert.match(readme, /Test Layers/);
   assert.match(readme, /Coverage Gaps/);
   assert.match(readme, /Manual Verification/);
-  assert.match(readme, /VS Code custom-editor tests/);
+  assert.match(readme, /VS Code integration tests live in `tests\/integration\/`/);
+  assert.match(readme, /npm run test:integration:doctor/);
+  assert.match(readme, /npm run test:integration/);
+  assert.match(readme, /npm run audit/);
 });
 
 test("docs README tracks moved project documentation", async () => {
@@ -37,6 +40,7 @@ test("docs README tracks moved project documentation", async () => {
     "COMMONMARK.md",
     "FEATURES.md",
     "PROJECT_CHECKPOINT_GUIDE.md",
+    "QUALITY_AUDIT.md",
     "SECURITY.md",
     "SETTINGS.md",
     "SETTINGS_STANDARDS.md",
@@ -58,6 +62,7 @@ test("root README stays a concise landing page and links detailed docs", async (
   assert.match(readme, /docs\/SETTINGS\.md/);
   assert.match(readme, /docs\/COMMONMARK\.md/);
   assert.match(readme, /docs\/SECURITY\.md/);
+  assert.match(readme, /docs\/QUALITY_AUDIT\.md/);
   assert.doesNotMatch(readme, /## Settings\n[\s\S]*mdEditor\.attachments\.locationMode/);
 });
 
@@ -106,4 +111,20 @@ test("bug tracker records the image-control startup regression", async () => {
   assert.match(bugs, /BUG-008: Editor appears stuck after successful webview mount/);
   assert.match(bugs, /MutationObserver/);
   assert.match(bugs, /Lock-icon updates are now idempotent/);
+});
+
+test("quality audit documents current coverage reality", async () => {
+  const audit = await readProjectFile("docs", "QUALITY_AUDIT.md");
+
+  assert.match(audit, /Audit Commands/);
+  assert.match(audit, /Current Audit Summary/);
+  assert.match(audit, /Current Abnormalities/);
+  assert.match(audit, /Audit Criteria/);
+  assert.match(audit, /Feature Coverage Audit/);
+  assert.match(audit, /Suggested Next Test Layer/);
+  assert.match(audit, /@vscode\/test-cli/);
+  assert.match(audit, /npm run audit/);
+  assert.match(audit, /test:integration:doctor/);
+  assert.match(audit, /tests\/fixtures\/test\.md/);
+  assert.match(audit, /docs\/SHOWCASE\.md/);
 });

@@ -240,6 +240,16 @@ Default: `true`
 
 Current shortcuts: `/date`, `/time`, `/datetime`, `/updated`, `/history`.
 
+## Developer
+
+#### `mdEditor.developer.mermaidDebug`
+
+Shows inline Mermaid renderer diagnostics inside Mermaid previews.
+
+Default: `false`
+
+Enable this only when debugging Mermaid rendering or layout issues. Normal editing should keep it off.
+
 ## Future Categories
 
 - **Editor Behavior**: planned home for block locks, image zoom behavior, selection behavior, drag behavior, and similar editor interaction settings.

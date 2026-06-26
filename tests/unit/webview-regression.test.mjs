@@ -134,7 +134,8 @@ test("mermaid preview uses the official renderer with strict security and fenced
   assert.match(source, /LanguageDescription\.of\(\{/);
   assert.match(source, /name: "Mermaid"/);
   assert.match(source, /const codeBlockLanguages = \[/);
-  assert.match(source, /renderPreview: \(language, content, applyPreview\) => \{/);
+  assert.match(source, /renderPreview: \(language, content\) => \{/);
+  assert.match(source, /return renderMermaidPreview\(content\);/);
   assert.match(source, /language\.trim\(\)\.toLowerCase\(\) !== "mermaid"/);
   assert.match(source, /mermaid\.initialize\(\{/);
   assert.match(source, /securityLevel: "strict"/);
@@ -146,15 +147,51 @@ test("mermaid preview uses the official renderer with strict security and fenced
   assert.match(source, /MERMAID_RENDER_DEBOUNCE_MS = 650/);
   assert.match(source, /MERMAID_RENDER_TIMEOUT_MS = 5000/);
   assert.match(source, /MERMAID_SVG_CACHE_LIMIT = 30/);
+  assert.match(source, /MERMAID_DEFAULT_ZOOM = 1/);
+  assert.match(source, /MERMAID_MIN_ZOOM = 0\.1/);
+  assert.match(source, /MERMAID_MAX_ZOOM = 2\.5/);
+  assert.match(source, /MERMAID_ZOOM_STEP = 0\.1/);
+  assert.match(source, /mermaidDebug: false/);
+  assert.match(source, /function applyDeveloperSettings/);
+  assert.match(source, /md-developer-mermaid-debug/);
+  assert.match(source, /debug\.hidden = !developerSettings\.mermaidDebug/);
+  assert.match(source, /applyDeveloperSettings\(container\)/);
+  assert.match(source, /developerSettings = msg\.developer/);
+  assert.match(source, /applyDeveloperSettings\(\);/);
   assert.match(source, /const mermaidSvgCache = new Map<string, string>\(\)/);
-  assert.match(source, /const mermaidPreviewSessions = new WeakMap/);
-  assert.match(source, /function getMermaidPreviewSession/);
-  assert.match(source, /Waiting for typing to pause before rendering Mermaid diagram\.\.\./);
-  assert.match(source, /window\.clearTimeout\(session\.pendingTimer\)/);
-  assert.match(source, /window\.setTimeout\(\(\) => \{/);
-  assert.match(source, /Number\(renderToken\) !== session\.latestRenderToken/);
-  assert.match(source, /rememberMermaidSvg\(cacheKey, svg\)/);
-  assert.match(source, /mermaid\.render\(renderId, normalizedCode, sandbox\)/);
+  assert.match(source, /type MermaidJobState = "scheduled" \| "rendering" \| "ready" \| "error"/);
+  assert.match(source, /interface MermaidRenderJob/);
+  assert.match(source, /const mermaidRenderJobs = new Map<string, MermaidRenderJob>\(\)/);
+  assert.match(source, /const mermaidRenderJobsByToken = new Map<string, MermaidRenderJob>\(\)/);
+  assert.match(source, /let mermaidPreviewObserver: MutationObserver \| undefined/);
+  assert.doesNotMatch(source, /const mermaidPreviewSessions = new WeakMap/);
+  assert.doesNotMatch(source, /function getMermaidPreviewSession/);
+  assert.doesNotMatch(source, /interface MermaidRenderSubscriber/);
+  assert.doesNotMatch(source, /applyPreview\(subscriber\.shell\.container\)/);
+  assert.doesNotMatch(source, /job\.subscribers\.push/);
+  assert.match(source, /function installMermaidPreviewObserver/);
+  assert.match(source, /new MutationObserver\(\(\) => scheduleMermaidPreviewRefresh\(root\)\)/);
+  assert.match(source, /installMermaidPreviewObserver\(root\)/);
+  assert.match(source, /function refreshMermaidPreviewElements/);
+  assert.match(source, /function updateMermaidJobPreviews/);
+  assert.match(source, /function updateMermaidPreviewElement/);
+  assert.match(source, /setMermaidPreviewZoom\(container, getMermaidPreviewZoom\(container\) - MERMAID_ZOOM_STEP\)/);
+  assert.match(source, /setMermaidPreviewZoom\(container, getMermaidPreviewZoom\(container\) \+ MERMAID_ZOOM_STEP\)/);
+  assert.match(source, /setMermaidPreviewZoom\(container, MERMAID_DEFAULT_ZOOM\)/);
+  assert.match(source, /function isMermaidPreviewCurrent/);
+  assert.match(source, /!isMermaidPreviewCurrent\(container, job\)/);
+  assert.match(source, /mermaidRenderJobsByToken\.get\(token\)/);
+  assert.match(source, /hydrateMermaidPreviewElement\(container\)/);
+  assert.match(source, /function createMermaidRenderJob/);
+  assert.match(source, /function scheduleMermaidRenderJob/);
+  assert.match(source, /job\.timerId = window\.setTimeout\(\(\) => \{/);
+  assert.match(source, /job\.renderPromise = withTimeout\(/);
+  assert.match(source, /rememberMermaidSvg\(job\.cacheKey, svg\)/);
+  assert.match(source, /mermaid\.render\(job\.renderId, job\.normalizedCode, sandbox\)/);
+  assert.match(source, /cleanupMermaidRenderJob\(job\.cacheKey\)/);
+  assert.match(source, /job state: \$\{state\}/);
+  assert.match(source, /cache: \$\{cacheState\}/);
+  assert.match(source, /bootLog\("mermaid-job", `Mermaid job \$\{job\.state\}`/);
   assert.match(source, /Mermaid render timed out\./);
   assert.match(source, /parseMermaidSvg\(svg\)/);
   assert.match(source, /Rendering Mermaid diagram\.\.\./);
@@ -171,3 +208,7 @@ test("mermaid preview uses the official renderer with strict security and fenced
   assert.match(css, /\.md-mermaid-preview__debug/);
   assert.match(css, /user-select: text/);
 });
+
+
+
+

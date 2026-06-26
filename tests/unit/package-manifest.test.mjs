@@ -28,7 +28,11 @@ test("package exposes automated test and verification scripts", async () => {
     "test",
     "test:unit",
     "test:security",
+    "test:integration:doctor",
+    "test:integration",
     "test:watch",
+    "audit",
+    "audit:full",
     "verify",
     "test:ci",
     "package:vsix",
@@ -44,6 +48,11 @@ test("package exposes automated test and verification scripts", async () => {
   assert.match(manifest.scripts.verify, /build/);
   assert.match(manifest.scripts.verify, /test:unit/);
   assert.match(manifest.scripts.verify, /test:security/);
+  assert.equal(manifest.scripts.audit, "npm run verify");
+  assert.match(manifest.scripts["audit:full"], /tests\/integration\/audit-full\.mjs/);
+  assert.match(manifest.scripts["test:integration:doctor"], /tests\/integration\/doctor\.mjs/);
+  assert.match(manifest.scripts["test:integration"], /vscode-test/);
+  assert.match(manifest.scripts["test:integration"], /build/);
   assert.match(manifest.scripts.test, /test:security/);
   assert.match(manifest.scripts["package:vsix"], /artifacts/);
 });
@@ -127,6 +136,7 @@ test("package groups MalkDown settings into ordered Settings UI categories", asy
     "MalkDown Editor: Tables",
     "MalkDown Editor: Code Blocks",
     "MalkDown Editor: Date & Time",
+    "MalkDown Editor: Developer",
   ]);
 
   for (const [index, section] of sections.entries()) {

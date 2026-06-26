@@ -165,6 +165,52 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
   );
 
+  if (context.extensionMode === vscode.ExtensionMode.Test) {
+    context.subscriptions.push(
+      vscode.commands.registerCommand("mdeditor._test.getState", (resource?: vscode.Uri) => {
+        const targetUri = getActiveResource(resource);
+        const input = getActiveTab()?.input;
+
+        return {
+          activeResource: targetUri?.toString(),
+          activeViewType: input instanceof vscode.TabInputCustom ? input.viewType : undefined,
+          isCustomEditor: !!(
+            targetUri &&
+            input instanceof vscode.TabInputCustom &&
+            input.viewType === MarkdownEditorProvider.viewType &&
+            input.uri.toString() === targetUri.toString()
+          ),
+          isReadOnly: targetUri ? provider.isReadOnly(targetUri) : false,
+          isMounted: targetUri ? provider.isEditorMounted(targetUri) : false,
+        };
+      }),
+      vscode.commands.registerCommand("mdeditor._test.setReadOnly", async (readOnly: boolean, resource?: vscode.Uri) => {
+        const targetUri = getActiveResource(resource);
+
+        if (!targetUri) {
+          throw new Error("No active Markdown resource for mdeditor._test.setReadOnly.");
+        }
+
+        const result = provider.setReadOnly(targetUri, readOnly);
+        if (result === undefined) {
+          throw new Error("Target resource is not open in MalkDown Editor.");
+        }
+
+        await updateReadOnlyContext();
+        return result;
+      }),
+      vscode.commands.registerCommand("mdeditor._test.getMermaidState", async (resource?: vscode.Uri) => {
+        const targetUri = getActiveResource(resource);
+
+        if (!targetUri) {
+          throw new Error("No active Markdown resource for mdeditor._test.getMermaidState.");
+        }
+
+        return provider.getLatestMermaidTestState(targetUri);
+      }),
+    );
+  }
+
   context.subscriptions.push(
     vscode.commands.registerCommand("mdeditor.openSettings", async () => {
       await vscode.commands.executeCommand(
@@ -228,3 +274,4 @@ export function activate(context: vscode.ExtensionContext): void {
 export function deactivate(): void {
   // Nothing to clean up
 }
+

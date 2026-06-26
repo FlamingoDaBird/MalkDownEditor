@@ -43,6 +43,7 @@ import type {
   CodeBlockSettings,
   DateTimeAction,
   DateTimeSettings,
+  DeveloperSettings,
   EditorDialogButton,
   HostToWebviewMessage,
   ShowEditorDialogMessage,
@@ -101,6 +102,9 @@ let codeBlockSettings: CodeBlockSettings = {
   alwaysShowLanguage: false,
   alwaysShowCopyButton: false,
 };
+let developerSettings: DeveloperSettings = {
+  mermaidDebug: false,
+};
 
 interface PendingRequest {
   resolve: (value: string) => void;
@@ -117,16 +121,39 @@ const MERMAID_RENDER_DEBOUNCE_MS = 650;
 const MERMAID_RENDER_TIMEOUT_MS = 5000;
 const MERMAID_SVG_CACHE_LIMIT = 30;
 const MERMAID_DEFAULT_ZOOM = 1;
-const MERMAID_MIN_ZOOM = 0.5;
+const MERMAID_MIN_ZOOM = 0.1;
 const MERMAID_MAX_ZOOM = 2.5;
-const MERMAID_ZOOM_STEP = 0.15;
+const MERMAID_ZOOM_STEP = 0.1;
 const MERMAID_DOCS_URL = "https://mermaid.ai/open-source/syntax/flowchart.html";
 const COPY_SUCCESS_FEEDBACK_MS = 4000;
 const mermaidSvgCache = new Map<string, string>();
-const mermaidPreviewSessions = new WeakMap<
-  (value: HTMLElement) => void,
-  { latestRenderToken: number; pendingTimer?: number }
->();
+type MermaidJobState = "scheduled" | "rendering" | "ready" | "error";
+
+interface MermaidPreviewShell {
+  container: HTMLElement;
+  status: HTMLElement;
+  toolbar: HTMLElement;
+  surface: HTMLElement;
+  debug: HTMLElement;
+  bindDiagramHost: (host: HTMLElement | undefined) => void;
+}
+
+interface MermaidRenderJob {
+  cacheKey: string;
+  normalizedCode: string;
+  renderId: string;
+  renderToken: string;
+  state: MermaidJobState;
+  timerId?: number;
+  renderPromise?: Promise<void>;
+  svg?: string;
+  errorMessage?: string;
+}
+
+const mermaidRenderJobs = new Map<string, MermaidRenderJob>();
+const mermaidRenderJobsByToken = new Map<string, MermaidRenderJob>();
+let mermaidPreviewObserver: MutationObserver | undefined;
+let mermaidPreviewHydrationFrame: number | undefined;
 bootLog("module-start", "Webview module started", {
   readyState: document.readyState,
   hidden: document.hidden,
@@ -543,6 +570,17 @@ function applyCodeBlockSettings() {
   );
 }
 
+function applyDeveloperSettings(root: ParentNode = document): void {
+  document.documentElement.classList.toggle(
+    "md-developer-mermaid-debug",
+    developerSettings.mermaidDebug,
+  );
+
+  for (const debugElement of root.querySelectorAll<HTMLElement>(".md-mermaid-preview__debug")) {
+    debugElement.hidden = !developerSettings.mermaidDebug;
+  }
+}
+
 function currentMermaidTheme(): "default" | "dark" | "neutral" {
   if (document.documentElement.classList.contains("theme-light")) {
     return "default";
@@ -586,14 +624,7 @@ const codeBlockLanguages = [
   mermaidLanguageDescription,
 ];
 
-function createMermaidPreviewShell(): {
-  container: HTMLElement;
-  status: HTMLElement;
-  toolbar: HTMLElement;
-  surface: HTMLElement;
-  debug: HTMLElement;
-  bindDiagramHost: (host: HTMLElement | undefined) => void;
-} {
+function createMermaidPreviewShell(): MermaidPreviewShell {
   const container = document.createElement("section");
   container.className = "md-mermaid-preview";
   container.setAttribute("data-mermaid-preview", "true");
@@ -619,64 +650,28 @@ function createMermaidPreviewShell(): {
   const debug = document.createElement("pre");
   debug.className = "md-mermaid-preview__debug";
   debug.setAttribute("tabindex", "0");
+  debug.hidden = !developerSettings.mermaidDebug;
 
-  let zoom = MERMAID_DEFAULT_ZOOM;
-  let panEnabled = false;
-  let diagramHost: HTMLElement | undefined;
-  let dragOriginX = 0;
-  let dragOriginY = 0;
-  let dragScrollLeft = 0;
-  let dragScrollTop = 0;
-  let dragging = false;
-
-  const makeToolbarButton = (
-    label: string,
-    title: string,
-    onClick: () => void,
-  ): HTMLButtonElement => {
+  const makeToolbarButton = (label: string, title: string, action: string): HTMLButtonElement => {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "md-mermaid-preview__button";
     button.textContent = label;
     button.title = title;
     button.setAttribute("aria-label", title);
-    button.addEventListener("click", onClick);
+    button.dataset.mermaidAction = action;
     return button;
   };
 
   const zoomLabel = document.createElement("span");
   zoomLabel.className = "md-mermaid-preview__zoom-label";
+  zoomLabel.textContent = "100%";
 
-  const syncDiagramViewport = () => {
-    zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
-    zoomOutButton.disabled = zoom <= MERMAID_MIN_ZOOM;
-    zoomInButton.disabled = zoom >= MERMAID_MAX_ZOOM;
-    panButton.setAttribute("aria-pressed", panEnabled ? "true" : "false");
-    panButton.textContent = panEnabled ? "Pan On" : "Pan";
-    surface.classList.toggle("md-mermaid-preview__surface--pan-enabled", panEnabled);
-
-    if (diagramHost) {
-      diagramHost.style.width = `${Math.round(zoom * 100)}%`;
-      diagramHost.style.maxWidth = "none";
-    }
-  };
-
-  const zoomOutButton = makeToolbarButton("−", "Zoom out", () => {
-    zoom = Math.max(MERMAID_MIN_ZOOM, zoom - MERMAID_ZOOM_STEP);
-    syncDiagramViewport();
-  });
-  const zoomInButton = makeToolbarButton("+", "Zoom in", () => {
-    zoom = Math.min(MERMAID_MAX_ZOOM, zoom + MERMAID_ZOOM_STEP);
-    syncDiagramViewport();
-  });
-  const resetButton = makeToolbarButton("100%", "Reset Mermaid zoom", () => {
-    zoom = MERMAID_DEFAULT_ZOOM;
-    syncDiagramViewport();
-  });
-  const panButton = makeToolbarButton("Pan", "Toggle drag-to-pan", () => {
-    panEnabled = !panEnabled;
-    syncDiagramViewport();
-  });
+  const zoomOutButton = makeToolbarButton("-", "Zoom out", "zoom-out");
+  const zoomInButton = makeToolbarButton("+", "Zoom in", "zoom-in");
+  const resetButton = makeToolbarButton("100%", "Reset Mermaid zoom", "reset");
+  const panButton = makeToolbarButton("Pan", "Toggle drag-to-pan", "pan");
+  panButton.setAttribute("aria-pressed", "false");
 
   const docsLink = document.createElement("a");
   docsLink.className = "md-mermaid-preview__link";
@@ -689,39 +684,139 @@ function createMermaidPreviewShell(): {
   zoomGroup.append(zoomOutButton, zoomLabel, zoomInButton, resetButton, panButton);
   docsGroup.appendChild(docsLink);
   toolbar.append(zoomGroup, docsGroup);
-
-  surface.addEventListener("mousedown", (event) => {
-    if (!panEnabled || event.button !== 0 || !diagramHost) return;
-    dragging = true;
-    dragOriginX = event.clientX;
-    dragOriginY = event.clientY;
-    dragScrollLeft = surface.scrollLeft;
-    dragScrollTop = surface.scrollTop;
-    surface.classList.add("md-mermaid-preview__surface--dragging");
-    event.preventDefault();
-  });
-  surface.addEventListener("mousemove", (event) => {
-    if (!dragging) return;
-    surface.scrollLeft = dragScrollLeft - (event.clientX - dragOriginX);
-    surface.scrollTop = dragScrollTop - (event.clientY - dragOriginY);
-  });
-
-  const stopDragging = () => {
-    dragging = false;
-    surface.classList.remove("md-mermaid-preview__surface--dragging");
-  };
-  surface.addEventListener("mouseup", stopDragging);
-  surface.addEventListener("mouseleave", stopDragging);
-
-  const bindDiagramHost = (host: HTMLElement | undefined) => {
-    diagramHost = host;
-    syncDiagramViewport();
-  };
-
   container.append(status, toolbar, surface, debug);
-  syncDiagramViewport();
 
-  return { container, status, toolbar, surface, debug, bindDiagramHost };
+  applyDeveloperSettings(container);
+
+  return {
+    container,
+    status,
+    toolbar,
+    surface,
+    debug,
+    bindDiagramHost: () => syncMermaidPreviewViewport(container),
+  };
+}
+
+function mermaidShellFromContainer(container: HTMLElement): MermaidPreviewShell | undefined {
+  const status = container.querySelector<HTMLElement>(".md-mermaid-preview__status");
+  const toolbar = container.querySelector<HTMLElement>(".md-mermaid-preview__toolbar");
+  const surface = container.querySelector<HTMLElement>(".md-mermaid-preview__surface");
+  const debug = container.querySelector<HTMLElement>(".md-mermaid-preview__debug");
+  if (!status || !toolbar || !surface || !debug) return undefined;
+
+  return {
+    container,
+    status,
+    toolbar,
+    surface,
+    debug,
+    bindDiagramHost: () => syncMermaidPreviewViewport(container),
+  };
+}
+
+function getMermaidPreviewZoom(container: HTMLElement): number {
+  const parsed = Number(container.dataset.mermaidZoom ?? MERMAID_DEFAULT_ZOOM);
+  if (!Number.isFinite(parsed)) return MERMAID_DEFAULT_ZOOM;
+  return Math.min(MERMAID_MAX_ZOOM, Math.max(MERMAID_MIN_ZOOM, parsed));
+}
+
+function setMermaidPreviewZoom(container: HTMLElement, zoom: number): void {
+  container.dataset.mermaidZoom = String(
+    Math.min(MERMAID_MAX_ZOOM, Math.max(MERMAID_MIN_ZOOM, zoom)),
+  );
+  syncMermaidPreviewViewport(container);
+}
+
+function isMermaidPanEnabled(container: HTMLElement): boolean {
+  return container.dataset.mermaidPanEnabled === "true";
+}
+
+function syncMermaidPreviewViewport(container: HTMLElement): void {
+  const zoom = getMermaidPreviewZoom(container);
+  const panEnabled = isMermaidPanEnabled(container);
+  const surface = container.querySelector<HTMLElement>(".md-mermaid-preview__surface");
+  const diagramHost = container.querySelector<HTMLElement>(".md-mermaid-preview__diagram");
+  const zoomLabel = container.querySelector<HTMLElement>(".md-mermaid-preview__zoom-label");
+  const zoomOutButton = container.querySelector<HTMLButtonElement>("[data-mermaid-action='zoom-out']");
+  const zoomInButton = container.querySelector<HTMLButtonElement>("[data-mermaid-action='zoom-in']");
+  const panButton = container.querySelector<HTMLButtonElement>("[data-mermaid-action='pan']");
+
+  if (zoomLabel) {
+    zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+  }
+  if (zoomOutButton) {
+    zoomOutButton.disabled = zoom <= MERMAID_MIN_ZOOM;
+  }
+  if (zoomInButton) {
+    zoomInButton.disabled = zoom >= MERMAID_MAX_ZOOM;
+  }
+  if (panButton) {
+    panButton.textContent = panEnabled ? "Pan On" : "Pan";
+    panButton.setAttribute("aria-pressed", panEnabled ? "true" : "false");
+  }
+  surface?.classList.toggle("md-mermaid-preview__surface--pan-enabled", panEnabled);
+
+  if (diagramHost) {
+    diagramHost.style.width = `${Math.round(zoom * 100)}%`;
+    diagramHost.style.maxWidth = "none";
+  }
+}
+
+function hydrateMermaidPreviewElement(container: HTMLElement): void {
+  if (container.dataset.mermaidHydrated !== "true") {
+    container.dataset.mermaidHydrated = "true";
+    container.dataset.mermaidZoom ??= String(MERMAID_DEFAULT_ZOOM);
+    container.dataset.mermaidPanEnabled ??= "false";
+
+    container.querySelector<HTMLButtonElement>("[data-mermaid-action='zoom-out']")?.addEventListener("click", () => {
+      setMermaidPreviewZoom(container, getMermaidPreviewZoom(container) - MERMAID_ZOOM_STEP);
+    });
+    container.querySelector<HTMLButtonElement>("[data-mermaid-action='zoom-in']")?.addEventListener("click", () => {
+      setMermaidPreviewZoom(container, getMermaidPreviewZoom(container) + MERMAID_ZOOM_STEP);
+    });
+    container.querySelector<HTMLButtonElement>("[data-mermaid-action='reset']")?.addEventListener("click", () => {
+      setMermaidPreviewZoom(container, MERMAID_DEFAULT_ZOOM);
+    });
+    container.querySelector<HTMLButtonElement>("[data-mermaid-action='pan']")?.addEventListener("click", () => {
+      container.dataset.mermaidPanEnabled = isMermaidPanEnabled(container) ? "false" : "true";
+      syncMermaidPreviewViewport(container);
+    });
+
+    const surface = container.querySelector<HTMLElement>(".md-mermaid-preview__surface");
+    if (surface) {
+      let dragging = false;
+      let dragOriginX = 0;
+      let dragOriginY = 0;
+      let dragScrollLeft = 0;
+      let dragScrollTop = 0;
+
+      surface.addEventListener("mousedown", (event) => {
+        if (!isMermaidPanEnabled(container) || event.button !== 0) return;
+        dragging = true;
+        dragOriginX = event.clientX;
+        dragOriginY = event.clientY;
+        dragScrollLeft = surface.scrollLeft;
+        dragScrollTop = surface.scrollTop;
+        surface.classList.add("md-mermaid-preview__surface--dragging");
+        event.preventDefault();
+      });
+      surface.addEventListener("mousemove", (event) => {
+        if (!dragging) return;
+        surface.scrollLeft = dragScrollLeft - (event.clientX - dragOriginX);
+        surface.scrollTop = dragScrollTop - (event.clientY - dragOriginY);
+      });
+
+      const stopDragging = () => {
+        dragging = false;
+        surface.classList.remove("md-mermaid-preview__surface--dragging");
+      };
+      surface.addEventListener("mouseup", stopDragging);
+      surface.addEventListener("mouseleave", stopDragging);
+    }
+  }
+
+  syncMermaidPreviewViewport(container);
 }
 
 function parseMermaidSvg(svgMarkup: string): SVGSVGElement {
@@ -743,17 +838,6 @@ function mermaidCacheKey(code: string): string {
   return `${currentMermaidTheme()}\u0000${code}`;
 }
 
-function getMermaidPreviewSession(
-  applyPreview: (value: HTMLElement) => void,
-): { latestRenderToken: number; pendingTimer?: number } {
-  let session = mermaidPreviewSessions.get(applyPreview);
-  if (!session) {
-    session = { latestRenderToken: 0 };
-    mermaidPreviewSessions.set(applyPreview, session);
-  }
-  return session;
-}
-
 function rememberMermaidSvg(cacheKey: string, svg: string): void {
   mermaidSvgCache.set(cacheKey, svg);
   while (mermaidSvgCache.size > MERMAID_SVG_CACHE_LIMIT) {
@@ -763,33 +847,140 @@ function rememberMermaidSvg(cacheKey: string, svg: string): void {
   }
 }
 
+function mermaidDebugLines(options: {
+  normalizedCode: string;
+  state: MermaidJobState | "empty";
+  cacheState: "hit" | "miss";
+  renderToken?: string;
+  svg?: string;
+  svgElement?: SVGSVGElement;
+  errorMessage?: string;
+}): string {
+  const { normalizedCode, state, cacheState, renderToken, svg, svgElement, errorMessage } = options;
+  const lines = [
+    "Mermaid debug",
+    `chars: ${normalizedCode.length}`,
+    `lines: ${normalizedCode ? normalizedCode.split(/\r?\n/).length : 0}`,
+    `state: ${state}`,
+    "mode: mermaid.render",
+    `job state: ${state}`,
+    `cache: ${cacheState}`,
+  ];
+
+  if (renderToken) {
+    lines.push(`render token: ${renderToken}`);
+  }
+
+  if (state === "scheduled") {
+    lines.push(`debounce ms: ${MERMAID_RENDER_DEBOUNCE_MS}`);
+  }
+
+  if (svg && svgElement) {
+    lines.push(`svg chars: ${svg.length}`);
+    lines.push(`contains foreignObject: ${svg.includes("foreignObject")}`);
+    lines.push("svg found: yes");
+    lines.push(`viewBox: ${svgElement.getAttribute("viewBox") ?? "(none)"}`);
+    lines.push(`width attr: ${svgElement.getAttribute("width") ?? "(none)"}`);
+    lines.push(`height attr: ${svgElement.getAttribute("height") ?? "(none)"}`);
+    lines.push(`child count: ${svgElement.childElementCount}`);
+    lines.push(`g nodes: ${svgElement.querySelectorAll("g").length}`);
+    lines.push(`path nodes: ${svgElement.querySelectorAll("path").length}`);
+    lines.push(`rect nodes: ${svgElement.querySelectorAll("rect").length}`);
+    lines.push(`text nodes: ${svgElement.querySelectorAll("text").length}`);
+    lines.push(`foreignObject nodes: ${svgElement.querySelectorAll("foreignObject").length}`);
+    lines.push(
+      `bbox: ${Math.round(svgElement.getBoundingClientRect().width)}x${Math.round(
+        svgElement.getBoundingClientRect().height,
+      )}`,
+    );
+  }
+
+  if (errorMessage) {
+    lines.push(`message: ${errorMessage}`);
+  }
+
+  return lines.join("\n");
+}
+
+function setMermaidShellScheduled(shell: MermaidPreviewShell, options: {
+  normalizedCode: string;
+  renderToken: string;
+  cacheState: "hit" | "miss";
+}): void {
+  shell.container.dataset.mermaidRenderToken = options.renderToken;
+  shell.container.classList.remove("md-mermaid-preview--ready");
+  shell.container.removeAttribute("data-has-error");
+  shell.container.setAttribute("data-mermaid-state", "scheduled");
+  shell.surface.replaceChildren();
+  shell.bindDiagramHost(undefined);
+  shell.status.textContent = "Waiting for typing to pause before rendering Mermaid diagram...";
+  shell.debug.textContent = mermaidDebugLines({
+    normalizedCode: options.normalizedCode,
+    state: "scheduled",
+    cacheState: options.cacheState,
+    renderToken: options.renderToken,
+  });
+  postMermaidTestState("push");
+}
+
+function setMermaidShellRendering(shell: MermaidPreviewShell, options: {
+  normalizedCode: string;
+  renderToken: string;
+  cacheState: "hit" | "miss";
+}): void {
+  shell.container.dataset.mermaidRenderToken = options.renderToken;
+  shell.container.classList.remove("md-mermaid-preview--ready");
+  shell.container.removeAttribute("data-has-error");
+  shell.container.setAttribute("data-mermaid-state", "rendering");
+  shell.bindDiagramHost(undefined);
+  shell.status.textContent = "Rendering Mermaid diagram...";
+  shell.debug.textContent = mermaidDebugLines({
+    normalizedCode: options.normalizedCode,
+    state: "rendering",
+    cacheState: options.cacheState,
+    renderToken: options.renderToken,
+  });
+  postMermaidTestState("push");
+}
+
+function setMermaidShellError(shell: MermaidPreviewShell, options: {
+  normalizedCode: string;
+  renderToken: string;
+  cacheState: "hit" | "miss";
+  errorMessage: string;
+}): void {
+  const errorMessage = document.createElement("pre");
+  errorMessage.className = "md-mermaid-preview__error";
+  errorMessage.textContent = options.errorMessage;
+  shell.surface.replaceChildren(errorMessage);
+  shell.bindDiagramHost(undefined);
+  shell.status.textContent = "Mermaid could not render this fenced code block.";
+  shell.debug.textContent = mermaidDebugLines({
+    normalizedCode: options.normalizedCode,
+    state: "error",
+    cacheState: options.cacheState,
+    renderToken: options.renderToken,
+    errorMessage: options.errorMessage,
+  });
+  shell.container.classList.remove("md-mermaid-preview--ready");
+  shell.container.setAttribute("data-has-error", "true");
+  shell.container.setAttribute("data-mermaid-state", "error");
+  postMermaidTestState("push");
+}
+
 function applyMermaidSvgPreview(options: {
   svg: string;
   normalizedCode: string;
   renderToken: string;
-  container: HTMLElement;
-  status: HTMLElement;
-  surface: HTMLElement;
-  debug: HTMLElement;
-  bindDiagramHost: (host: HTMLElement | undefined) => void;
+  shell: MermaidPreviewShell;
   cacheState: "hit" | "miss";
 }): void {
-  const {
-    svg,
-    normalizedCode,
-    renderToken,
-    container,
-    status,
-    surface,
-    debug,
-    bindDiagramHost,
-    cacheState,
-  } = options;
+  const { svg, normalizedCode, renderToken, shell, cacheState } = options;
   const svgElement = parseMermaidSvg(svg);
-  container.dataset.mermaidRenderToken = renderToken;
-  container.classList.add("md-mermaid-preview--ready");
-  container.removeAttribute("data-has-error");
-  container.setAttribute("data-mermaid-state", "ready");
+  shell.container.dataset.mermaidRenderToken = renderToken;
+  shell.container.classList.add("md-mermaid-preview--ready");
+  shell.container.removeAttribute("data-has-error");
+  shell.container.setAttribute("data-mermaid-state", "ready");
 
   svgElement.style.setProperty("max-width", "100%");
   svgElement.style.setProperty("height", "auto");
@@ -799,100 +990,128 @@ function applyMermaidSvgPreview(options: {
   const host = document.createElement("div");
   host.className = "md-mermaid-preview__diagram";
   host.appendChild(svgElement);
-  surface.replaceChildren(host);
-  bindDiagramHost(host);
+  shell.surface.replaceChildren(host);
+  shell.bindDiagramHost(host);
 
-  debug.textContent = [
-    "Mermaid debug",
-    `chars: ${normalizedCode.length}`,
-    "mode: mermaid.render",
-    `state: ready (${cacheState})`,
-    `svg chars: ${svg.length}`,
-    `contains foreignObject: ${svg.includes("foreignObject")}`,
-    "svg found: yes",
-    `viewBox: ${svgElement.getAttribute("viewBox") ?? "(none)"}`,
-    `width attr: ${svgElement.getAttribute("width") ?? "(none)"}`,
-    `height attr: ${svgElement.getAttribute("height") ?? "(none)"}`,
-    `child count: ${svgElement.childElementCount}`,
-    `g nodes: ${svgElement.querySelectorAll("g").length}`,
-    `path nodes: ${svgElement.querySelectorAll("path").length}`,
-    `rect nodes: ${svgElement.querySelectorAll("rect").length}`,
-    `text nodes: ${svgElement.querySelectorAll("text").length}`,
-    `foreignObject nodes: ${svgElement.querySelectorAll("foreignObject").length}`,
-    `bbox: ${Math.round(svgElement.getBoundingClientRect().width)}x${Math.round(svgElement.getBoundingClientRect().height)}`,
-  ].join("\n");
-  status.textContent = "";
+  shell.debug.textContent = mermaidDebugLines({
+    normalizedCode,
+    state: "ready",
+    cacheState,
+    renderToken,
+    svg,
+    svgElement,
+  });
+  shell.status.textContent = "";
+  postMermaidTestState("push");
 }
 
-function renderMermaidPreview(content: string, applyPreview: (value: HTMLElement) => void): void {
-  const normalizedCode = content.trim();
+function logMermaidJobState(job: MermaidRenderJob): void {
+  bootLog("mermaid-job", `Mermaid job ${job.state}`, {
+    cacheKey: job.cacheKey,
+    chars: job.normalizedCode.length,
+    renderToken: job.renderToken,
+    visiblePreviews: document.querySelectorAll(
+      `.md-mermaid-preview[data-mermaid-render-token='${job.renderToken}']`,
+    ).length,
+  });
+}
+
+function updateMermaidPreviewElement(container: HTMLElement, job: MermaidRenderJob): void {
+  const shell = mermaidShellFromContainer(container);
+  if (!shell) return;
+
+  hydrateMermaidPreviewElement(container);
+  switch (job.state) {
+    case "scheduled":
+      setMermaidShellScheduled(shell, {
+        normalizedCode: job.normalizedCode,
+        renderToken: job.renderToken,
+        cacheState: "miss",
+      });
+      break;
+    case "rendering":
+      setMermaidShellRendering(shell, {
+        normalizedCode: job.normalizedCode,
+        renderToken: job.renderToken,
+        cacheState: "miss",
+      });
+      break;
+    case "ready":
+      if (job.svg) {
+        applyMermaidSvgPreview({
+          svg: job.svg,
+          normalizedCode: job.normalizedCode,
+          renderToken: job.renderToken,
+          shell,
+          cacheState: "miss",
+        });
+      }
+      break;
+    case "error":
+      setMermaidShellError(shell, {
+        normalizedCode: job.normalizedCode,
+        renderToken: job.renderToken,
+        cacheState: "miss",
+        errorMessage: job.errorMessage ?? "Mermaid render failed.",
+      });
+      break;
+  }
+  hydrateMermaidPreviewElement(container);
+}
+
+function updateMermaidJobPreviews(job: MermaidRenderJob): void {
+  for (const container of Array.from(
+    document.querySelectorAll<HTMLElement>(
+      `.md-mermaid-preview[data-mermaid-render-token='${job.renderToken}']`,
+    ),
+  )) {
+    updateMermaidPreviewElement(container, job);
+  }
+}
+
+function isMermaidPreviewCurrent(container: HTMLElement, job: MermaidRenderJob): boolean {
+  if (container.dataset.mermaidRenderToken !== job.renderToken) return false;
+  if (container.dataset.mermaidState !== job.state) return false;
+  if (job.state === "ready") return container.classList.contains("md-mermaid-preview--ready");
+  if (job.state === "error") return container.getAttribute("data-has-error") === "true";
+  return true;
+}
+
+function createMermaidRenderJob(cacheKey: string, normalizedCode: string): MermaidRenderJob {
   const renderToken = String(++mermaidRenderSequence);
-  const renderId = `md-mermaid-${renderToken}`;
-  const session = getMermaidPreviewSession(applyPreview);
-  const { container, status, surface, debug, bindDiagramHost } = createMermaidPreviewShell();
+  const job = {
+    cacheKey,
+    normalizedCode,
+    renderId: `md-mermaid-${renderToken}`,
+    renderToken,
+    state: "scheduled" as MermaidJobState,
+  };
+  mermaidRenderJobsByToken.set(renderToken, job);
+  return job;
+}
 
-  if (!normalizedCode) {
-    status.textContent = "Mermaid diagram is empty.";
-    debug.textContent = [
-      "Mermaid debug",
-      "chars: 0",
-      "state: empty",
-    ].join("\n");
-    applyPreview(container);
-    return;
-  }
-  ensureMermaidConfigured();
+function cleanupMermaidRenderJob(cacheKey: string): void {
+  const job = mermaidRenderJobs.get(cacheKey);
+  if (!job) return;
+  if (job.timerId !== undefined || job.renderPromise) return;
+  if (job.state !== "ready" && job.state !== "error") return;
+  mermaidRenderJobs.delete(cacheKey);
+  mermaidRenderJobsByToken.delete(job.renderToken);
+}
 
-  const cacheKey = mermaidCacheKey(normalizedCode);
-  const cachedSvg = mermaidSvgCache.get(cacheKey);
-  if (cachedSvg) {
-    applyMermaidSvgPreview({
-      svg: cachedSvg,
-      normalizedCode,
-      renderToken,
-      container,
-      status,
-      surface,
-      debug,
-      bindDiagramHost,
-      cacheState: "hit",
-    });
-    applyPreview(container);
+function scheduleMermaidRenderJob(job: MermaidRenderJob): void {
+  if (job.timerId !== undefined || job.renderPromise) {
     return;
   }
 
-  session.latestRenderToken = Number(renderToken);
-  if (session.pendingTimer !== undefined) {
-    window.clearTimeout(session.pendingTimer);
-    session.pendingTimer = undefined;
-  }
-
-  status.textContent = "Waiting for typing to pause before rendering Mermaid diagram...";
-  container.setAttribute("data-mermaid-state", "scheduled");
-  surface.replaceChildren();
-  debug.textContent = [
-    "Mermaid debug",
-    `chars: ${normalizedCode.length}`,
-    `lines: ${normalizedCode.split(/\r?\n/).length}`,
-    "state: scheduled",
-    "mode: mermaid.render",
-    `debounce ms: ${MERMAID_RENDER_DEBOUNCE_MS}`,
-  ].join("\n");
-  applyPreview(container);
-
-  session.pendingTimer = window.setTimeout(() => {
-    if (Number(renderToken) !== session.latestRenderToken) return;
-
-    status.textContent = "Rendering Mermaid diagram...";
-    container.setAttribute("data-mermaid-state", "rendering");
-    debug.textContent = [
-      "Mermaid debug",
-      `chars: ${normalizedCode.length}`,
-      `lines: ${normalizedCode.split(/\r?\n/).length}`,
-      "state: rendering",
-      "mode: mermaid.render",
-    ].join("\n");
-    applyPreview(container);
+  job.state = "scheduled";
+  logMermaidJobState(job);
+  updateMermaidJobPreviews(job);
+  job.timerId = window.setTimeout(() => {
+    job.timerId = undefined;
+    job.state = "rendering";
+    logMermaidJobState(job);
+    updateMermaidJobPreviews(job);
 
     const sandbox = document.createElement("div");
     sandbox.className = "md-mermaid-render-sandbox";
@@ -905,51 +1124,139 @@ function renderMermaidPreview(content: string, applyPreview: (value: HTMLElement
     sandbox.style.opacity = "0";
     document.body.appendChild(sandbox);
 
-    void withTimeout(
-      mermaid.render(renderId, normalizedCode, sandbox),
+    job.renderPromise = withTimeout(
+      mermaid.render(job.renderId, job.normalizedCode, sandbox),
       MERMAID_RENDER_TIMEOUT_MS,
       "Mermaid render timed out.",
     )
       .then(({ svg }) => {
-        if (Number(renderToken) !== session.latestRenderToken) return;
-        rememberMermaidSvg(cacheKey, svg);
-        applyMermaidSvgPreview({
-          svg,
-          normalizedCode,
-          renderToken,
-          container,
-          status,
-          surface,
-          debug,
-          bindDiagramHost,
-          cacheState: "miss",
-        });
-        applyPreview(container);
+        rememberMermaidSvg(job.cacheKey, svg);
+        job.svg = svg;
+        job.errorMessage = undefined;
+        job.state = "ready";
+        logMermaidJobState(job);
+        updateMermaidJobPreviews(job);
       })
       .catch((error) => {
-        if (Number(renderToken) !== session.latestRenderToken) return;
         const details = getErrorDetails(error);
-        const errorMessage = document.createElement("pre");
-        errorMessage.className = "md-mermaid-preview__error";
-        errorMessage.textContent = details.message;
-        surface.replaceChildren(errorMessage);
-        status.textContent = "Mermaid could not render this fenced code block.";
-        debug.textContent = [
-          "Mermaid debug",
-          `chars: ${normalizedCode.length}`,
-          "mode: mermaid.render",
-          "state: error",
-          `message: ${details.message}`,
-        ].join("\n");
-        container.setAttribute("data-has-error", "true");
-        container.setAttribute("data-mermaid-state", "error");
-        applyPreview(container);
+        job.svg = undefined;
+        job.errorMessage = details.message;
+        job.state = "error";
+        logMermaidJobState(job);
+        updateMermaidJobPreviews(job);
       })
       .finally(() => {
-        session.pendingTimer = undefined;
+        job.renderPromise = undefined;
         sandbox.remove();
+        cleanupMermaidRenderJob(job.cacheKey);
       });
   }, MERMAID_RENDER_DEBOUNCE_MS);
+}
+
+function refreshMermaidPreviewElements(root: ParentNode = document): void {
+  for (const container of Array.from(
+    root.querySelectorAll<HTMLElement>(".md-mermaid-preview[data-mermaid-render-token]"),
+  )) {
+    hydrateMermaidPreviewElement(container);
+    const token = container.dataset.mermaidRenderToken;
+    const job = token ? mermaidRenderJobsByToken.get(token) : undefined;
+    if (job && !isMermaidPreviewCurrent(container, job)) {
+      updateMermaidPreviewElement(container, job);
+    }
+  }
+}
+
+function scheduleMermaidPreviewRefresh(root: ParentNode = document): void {
+  if (mermaidPreviewHydrationFrame !== undefined) return;
+  mermaidPreviewHydrationFrame = window.requestAnimationFrame(() => {
+    mermaidPreviewHydrationFrame = undefined;
+    refreshMermaidPreviewElements(root);
+  });
+}
+
+function installMermaidPreviewObserver(root: HTMLElement): void {
+  mermaidPreviewObserver?.disconnect();
+  refreshMermaidPreviewElements(root);
+  mermaidPreviewObserver = new MutationObserver(() => scheduleMermaidPreviewRefresh(root));
+  mermaidPreviewObserver.observe(root, {
+    childList: true,
+    subtree: true,
+  });
+}
+
+function renderMermaidPreview(content: string): HTMLElement {
+  const normalizedCode = content.trim();
+  const shell = createMermaidPreviewShell();
+
+  if (!normalizedCode) {
+    shell.status.textContent = "Mermaid diagram is empty.";
+    shell.debug.textContent = mermaidDebugLines({
+      normalizedCode,
+      state: "empty",
+      cacheState: "miss",
+    });
+    return shell.container;
+  }
+
+  ensureMermaidConfigured();
+
+  const cacheKey = mermaidCacheKey(normalizedCode);
+  const cachedSvg = mermaidSvgCache.get(cacheKey);
+  if (cachedSvg) {
+    applyMermaidSvgPreview({
+      svg: cachedSvg,
+      normalizedCode,
+      renderToken: "cache",
+      shell,
+      cacheState: "hit",
+    });
+    return shell.container;
+  }
+
+  let job = mermaidRenderJobs.get(cacheKey);
+  if (!job) {
+    job = createMermaidRenderJob(cacheKey, normalizedCode);
+    mermaidRenderJobs.set(cacheKey, job);
+  }
+
+  switch (job.state) {
+    case "scheduled":
+      setMermaidShellScheduled(shell, {
+        normalizedCode: job.normalizedCode,
+        renderToken: job.renderToken,
+        cacheState: "miss",
+      });
+      break;
+    case "rendering":
+      setMermaidShellRendering(shell, {
+        normalizedCode: job.normalizedCode,
+        renderToken: job.renderToken,
+        cacheState: "miss",
+      });
+      break;
+    case "ready":
+      if (job.svg) {
+        applyMermaidSvgPreview({
+          svg: job.svg,
+          normalizedCode: job.normalizedCode,
+          renderToken: job.renderToken,
+          shell,
+          cacheState: "miss",
+        });
+      }
+      break;
+    case "error":
+      setMermaidShellError(shell, {
+        normalizedCode: job.normalizedCode,
+        renderToken: job.renderToken,
+        cacheState: "miss",
+        errorMessage: job.errorMessage ?? "Mermaid render failed.",
+      });
+      break;
+  }
+
+  scheduleMermaidRenderJob(job);
+  return shell.container;
 }
 
 function ensureReadOnlyBadge(): HTMLElement {
@@ -1539,6 +1846,30 @@ function installDomSpecSanitizer() {
 
 installDomSpecSanitizer();
 
+function postMermaidTestState(requestId: string): void {
+  const previews = Array.from(document.querySelectorAll<HTMLElement>(".md-mermaid-preview"));
+  const states = previews.map((preview) => preview.dataset.mermaidState ?? "unknown");
+  const primary = previews[0];
+  const statusText = primary?.querySelector<HTMLElement>(".md-mermaid-preview__status")?.textContent?.trim();
+  const debugText = primary?.querySelector<HTMLElement>(".md-mermaid-preview__debug")?.textContent?.trim();
+  const svg = primary?.querySelector<SVGElement>(".md-mermaid-preview__diagram svg");
+
+  bridge.postMessage({
+    type: "mermaidTestState",
+    requestId,
+    previewCount: previews.length,
+    readyCount: states.filter((state) => state === "ready").length,
+    renderingCount: states.filter((state) => state === "rendering").length,
+    scheduledCount: states.filter((state) => state === "scheduled").length,
+    errorCount: states.filter((state) => state === "error").length,
+    states,
+    hasSvg: !!svg,
+    hasForeignObject: !!svg?.querySelector("foreignObject"),
+    statusText,
+    debugText,
+  } as WebviewToHostMessage);
+}
+
 // Handle messages from host
 bridge.onMessage((message) => {
   const msg = message as HostToWebviewMessage;
@@ -1590,6 +1921,9 @@ bridge.onMessage((message) => {
     case "setReadOnly":
       applyReadOnlyMode(msg.readOnly, { notify: true });
       break;
+    case "requestMermaidTestState":
+      postMermaidTestState(msg.requestId);
+      break;
     case "showDialog":
       showEditorDialog(msg);
       break;
@@ -1597,8 +1931,10 @@ bridge.onMessage((message) => {
       dateTimeSettings = msg.dateTime;
       tableSettings = msg.tables;
       codeBlockSettings = msg.codeBlocks;
+      developerSettings = msg.developer;
       applyTableSettings();
       applyCodeBlockSettings();
+      applyDeveloperSettings();
       break;
     case "fatalError":
       showFatalError(
@@ -1620,10 +1956,12 @@ bridge.onMessage((message) => {
       dateTimeSettings = msg.dateTime;
       tableSettings = msg.tables;
       codeBlockSettings = msg.codeBlocks;
+      developerSettings = msg.developer;
       readOnlyMode = msg.readOnly;
       applyThemeVariables(msg.theme?.name);
       applyTableSettings();
       applyCodeBlockSettings();
+      applyDeveloperSettings();
       setLoadingStatus("Creating MalkDown Editor...");
       void mountEditor(msg.markdown)
         .catch(showFatalError)
@@ -3243,6 +3581,8 @@ async function mountEditor(markdown: string): Promise<void> {
   if (editor) {
     generatedControlObserver?.disconnect();
     generatedControlObserver = undefined;
+    mermaidPreviewObserver?.disconnect();
+    mermaidPreviewObserver = undefined;
     imageDeleteControlsCleanup?.();
     imageDeleteControlsCleanup = undefined;
     imageLightboxCleanup?.();
@@ -3279,13 +3619,12 @@ async function mountEditor(markdown: string): Promise<void> {
           }
           return language;
         },
-        renderPreview: (language, content, applyPreview) => {
+        renderPreview: (language, content) => {
           if (language.trim().toLowerCase() !== "mermaid") {
             return null;
           }
 
-          renderMermaidPreview(content, applyPreview);
-          return undefined;
+          return renderMermaidPreview(content);
         },
         previewLabel: "Diagram Preview",
       },
@@ -3394,6 +3733,7 @@ async function mountEditor(markdown: string): Promise<void> {
   applyReadOnlyMode(readOnlyMode);
   bootLog("post-create-controls-start", "Installing post-create controls");
   installGeneratedControlLabels(document.body);
+  installMermaidPreviewObserver(root);
   installTableControls(root);
   try {
     installImageLightbox(root);
@@ -4432,3 +4772,9 @@ async function updateEditor(markdown: string): Promise<void> {
     applyingExternalUpdate = false;
   }
 }
+
+
+
+
+
+

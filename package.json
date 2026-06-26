@@ -360,6 +360,18 @@
             "markdownDescription": "Enable lightweight inline date/time shortcuts such as `/date`, `/time`, `/datetime`, `/updated`, and `/history`. Shortcuts are replaced only when accepted with `Tab` or `Enter` and are ignored inside URLs, paths, and words."
           }
         }
+      },
+      {
+        "title": "MalkDown Editor: Developer",
+        "order": 60,
+        "properties": {
+          "mdEditor.developer.mermaidDebug": {
+            "type": "boolean",
+            "default": false,
+            "order": 10,
+            "markdownDescription": "Show inline Mermaid renderer diagnostics inside Mermaid previews. Intended for debugging render and layout issues and disabled by default."
+          }
+        }
       }
     ],
     "customEditors": [
@@ -473,16 +485,22 @@
     "test": "npm run test:unit && npm run test:security",
     "test:unit": "node --test --test-reporter=spec tests/unit/*.test.mjs",
     "test:security": "node --test --test-reporter=spec tests/security/*.test.mjs",
+    "test:integration": "npm run build && vscode-test",
     "test:watch": "node --test --watch tests/unit/*.test.mjs",
     "verify": "npm run typecheck && npm run build && npm run test:unit && npm run test:security",
     "test:ci": "npm run verify",
     "package:vsix": "mkdir -p artifacts && npx --yes @vscode/vsce package --out artifacts/md-editor-$(node -p \"require('./package.json').version\").vsix",
-    "vscode:prepublish": "npm run build"
+    "vscode:prepublish": "npm run build",
+    "test:integration:doctor": "node tests/integration/doctor.mjs",
+    "audit": "npm run verify",
+    "audit:full": "node tests/integration/audit-full.mjs"
   },
   "devDependencies": {
     "@milkdown/crepe": "^7.20.0",
     "@types/node": "^22.15.3",
     "@types/vscode": "^1.85.0",
+    "@vscode/test-cli": "^0.0.15",
+    "@vscode/test-electron": "^3.0.0",
     "esbuild": "^0.25.3",
     "mermaid": "^11.15.0",
     "typescript": "^5.8.3"
